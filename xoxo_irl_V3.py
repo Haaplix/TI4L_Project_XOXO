@@ -81,7 +81,7 @@ def classify_cell(cell):
    
     h, w = cell.shape
     blur = cv2.GaussianBlur(cell, (7, 7), 0)          # smooth jagged binary edges
-    circles = cv2.HoughCircles(cell, cv2.HOUGH_GRADIENT, dp=1,
+    circles = cv2.HoughCircles(blur, cv2.HOUGH_GRADIENT, dp=1,
                                minDist=min(h, w),     # at most one circle per cell
                                param1=100, param2=20,
                                minRadius=int(0.25 * min(h, w)),
@@ -89,19 +89,8 @@ def classify_cell(cell):
     if circles is not None:
         return 'O'
 
-
-    
     return 'X'
-    # if len(xx) < 0.02 * cell.size:
-    #     return '.'
-    # x0, x1, y0, y1 = xx.min(), xx.max(), yy.min(), yy.max()
-    # w, h = x1 - x0 + 1, y1 - y0 + 1
-    # if w < 0.3 * cell.shape[1] and h < 0.3 * cell.shape[0]:
-    #     return '.'                           # just a speck
-    # cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-    # bw, bh = max(w // 5, 2), max(h // 5, 2)
-    # center = cell[cy - bh:cy + bh + 1, cx - bw:cx + bw + 1]
-    # return 'X' if center.mean() / 255 > 0.25 else 'O'
+
 
 
 while True:
@@ -179,26 +168,44 @@ while True:
                     cw, ch = x2 - x1, y2 - y1               # center-cell size, reused for the outer cells
                     xe = [x1 - cw, x1, x2, x2 + cw]
                     ye = [y1 - ch, y1, y2, y2 + ch]
-                    m = 1                                # margin to skip the grid lines themselves
-
-                    board = []
+                    m = 8
+                    board = [[None] * 3 for _ in range(3)]
                     for r in range(3):
                         for c in range(3):
-                            xa, xb = int(xe[c]) + m, int(xe[c + 1]) - m
-                            ya, yb = int(ye[r]) + m, int(ye[r + 1]) - m
-                            xa, ya = max(xa, 0), max(ya, 0)
+                            if r == 0:
+                                xa, xb = int(xe[c]) , int(xe[c + 1])
+                                ya, yb = int(ye[r]) - 20, int(ye[r + 1]) - m 
+                                xa, ya = max(xa, 0), max(ya, 0)
+                            if r == 1:
+                                xa, xb = int(xe[c]) + m, int(xe[c + 1]) - m
+                                ya, yb = int(ye[r]) + m, int(ye[r + 1]) - m
+                                xa, ya = max(xa, 0), max(ya, 0)
+                            if r == 2:
+                                xa, xb = int(xe[c]) , int(xe[c + 1]) 
+                                ya, yb = int(ye[r]) + 20, int(ye[r + 1])+20
+                                xa, ya = max(xa, 0), max(ya, 0)
                             cell = lines_mask[ya:yb, xa:xb]
                             if cell.size == 0:
-                                board.append('.'); continue
+                                continue
                             i = r * 3 + c
+
+                            # cell_label, circles = classify_cell(cell)
                             history[i].append(classify_cell(cell))
                             label = Counter(history[i]).most_common(1)[0][0]   # majority vote
-                            board.append(label)
+                            board[r][c] = label
                             cv2.rectangle(warped, (xa, ya), (xb, yb), (255, 0, 0), 1)
+
+                            # if circles is not None:
+                            #     for jx, jy, jr in circles[0]:
+                            #         cv2.circle(warped, (xa + jx, ya + jy), jr, (0, 255, 0), 2)
+                            #         cv2.circle(warped, (xa + jx, ya + jy), 2, (0, 255, 255), 3)
+                            
                             if label != '.':
                                 cv2.putText(warped, label, (xa + 5, ya + 35),
                                             cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
-                    # print(''.join(board[0:3]), ''.join(board[3:6]), ''.join(board[6:9]))
+                    print("Board:", board)
+
+                
                 cv2.imshow("Warped", warped)
                 cv2.imshow("Gray Warped", gray_warped)
                 cv2.imshow("Lines mask", lines_mask)
