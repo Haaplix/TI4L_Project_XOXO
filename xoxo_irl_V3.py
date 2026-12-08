@@ -1,6 +1,10 @@
 import cv2
 import numpy as np
 
+from collections import deque, Counter
+
+history = [deque(maxlen=15) for _ in range(9)] 
+
 # ---- Settings -------------------------------------------------------------
 # Real paper size in mm (A4 landscape). Swap to 210 x 297 if the sheet is portrait.
 PAPER_W_MM, PAPER_H_MM = 210, 297
@@ -13,14 +17,11 @@ JITTER_PX = 5                              # corner moves <= this many px -> kee
 
 prev_src = None                            # last accepted corners
 
-sharp_kernel = np.array([[0, -1, 0],
-                         [-1, 5, -1],
-                         [0, -1, 0]])
+grid = None                                  # [x1, x2, y1, y2] of the detected grid
 
-
-cam = cv2.VideoCapture(2)
-cam.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+cam = cv2.VideoCapture(0)
+cam.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
+cam.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
 
 cv2.namedWindow('Warped', cv2.WINDOW_NORMAL)   # resizable window
 cv2.resizeWindow('Warped', OUT_W, OUT_H)
@@ -41,9 +42,72 @@ def order_points(pts):
     return np.roll(pts, -start, axis=0).astype(np.float32)
 
 
+def split_clusters(vals, gap=40):
+    """Group sorted 1D values; return the median of each group."""
+    vals = sorted(vals)
+    groups, cur = [], [vals[0]]
+    for v in vals[1:]:
+        if v - cur[-1] > gap:
+            groups.append(cur); cur = [v]
+        else:
+            cur.append(v)
+    groups.append(cur)
+    return [float(np.median(g)) for g in groups]
+
+def find_grid(lines):
+    """Return [x1, x2, y1, y2] from near-vertical / near-horizontal segments."""
+    xs, ys = [], []
+
+    for x1, y1, x2, y2 in lines.reshape(-1, 4):
+        ang = abs(np.degrees(np.arctan2(y2 - y1, x2 - x1))) #! On trouge a et b (équation de la droite) et on calcule l'angle entre les deux droites
+        if 75 < ang < 105:                  # vertical
+            xs.append((x1 + x2) / 2)
+        elif ang < 15 or ang > 165:         # horizontal
+            ys.append((y1 + y2) / 2)
+    if not xs or not ys:
+        return None
+    cx, cy = split_clusters(xs), split_clusters(ys)
+    if len(cx) != 2 or len(cy) != 2:
+        return None
+    return cx + cy
+
+
+def classify_cell(cell):
+    """cell: binary ink image. Returns '.', 'X' or 'O'."""
+    
+    if cv2.countNonZero(cell) < 0.08 * cell.size:
+        return '.'
+
+   
+    h, w = cell.shape
+    blur = cv2.GaussianBlur(cell, (7, 7), 0)          # smooth jagged binary edges
+    circles = cv2.HoughCircles(cell, cv2.HOUGH_GRADIENT, dp=1,
+                               minDist=min(h, w),     # at most one circle per cell
+                               param1=100, param2=20,
+                               minRadius=int(0.25 * min(h, w)),
+                               maxRadius=int(0.7 * min(h, w)))
+    if circles is not None:
+        return 'O'
+
+
+    
+    return 'X'
+    # if len(xx) < 0.02 * cell.size:
+    #     return '.'
+    # x0, x1, y0, y1 = xx.min(), xx.max(), yy.min(), yy.max()
+    # w, h = x1 - x0 + 1, y1 - y0 + 1
+    # if w < 0.3 * cell.shape[1] and h < 0.3 * cell.shape[0]:
+    #     return '.'                           # just a speck
+    # cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+    # bw, bh = max(w // 5, 2), max(h // 5, 2)
+    # center = cell[cy - bh:cy + bh + 1, cx - bw:cx + bw + 1]
+    # return 'X' if center.mean() / 255 > 0.25 else 'O'
+
+
 while True:
     ret, frame = cam.read()
     if not ret:
+        print("Failed to grab frame")
         break
 
     display = frame.copy()
@@ -51,8 +115,7 @@ while True:
 
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, (11, 11), 0)
-    mask = cv2.inRange(blur, 205, 255)
-
+    _, mask = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
     if contours:
@@ -91,30 +154,59 @@ while True:
                 # Warp to the fixed, real-proportion output size
                 M = cv2.getPerspectiveTransform(src, dst)
                 warped = cv2.warpPerspective(frame, M, (OUT_W, OUT_H))
-                sharpened_wraped = cv2.filter2D(warped, -1, sharp_kernel, anchor=(-1, -1), delta=0, borderType=cv2.BORDER_DEFAULT)
+                
 
                 gray_warped = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
-                range_b = cv2.inRange(gray_warped, 100, 170)
-                range_b = cv2.morphologyEx(range_b, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+                lines_mask = cv2.adaptiveThreshold(gray_warped, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 15, 10)
+                lines_mask = cv2.morphologyEx(lines_mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
 
                 minLineLength = 100
                 maxLineGap = 10
-                lines = cv2.HoughLinesP(range_b, 1, np.pi / 180, 100,
+                lines = cv2.HoughLinesP(lines_mask, 1, np.pi / 180, 100,
                                         minLineLength=minLineLength,
                                         maxLineGap=maxLineGap)
 
                 if lines is not None:
-                    for x1, y1, x2, y2 in lines.reshape(-1, 4):
-                        cv2.line(warped, (int(x1), int(y1)), (int(x2), int(y2)),
-                                 (0, 255, 0), 4)
+                    g = find_grid(lines)                  # new measurement for this frame
+                    # print("Grid:", g)
 
-                cv2.imshow('Warped', warped)
-                cv2.imshow('Sharpened warped', sharpened_wraped)
-                cv2.imshow('Lines mask', range_b)
+                    if g is not None:
+                        g = np.array(g, dtype=np.float32)
+                        grid = g if grid is None else 0.8 * grid + 0.2 * g
 
-    cv2.imshow('Mask', mask)
-    cv2.imshow('Hull mask', hull_mask)
-    cv2.imshow('Detected', display)
+                if grid is not None:
+                    x1, x2, y1, y2 = grid
+                    cw, ch = x2 - x1, y2 - y1               # center-cell size, reused for the outer cells
+                    xe = [x1 - cw, x1, x2, x2 + cw]
+                    ye = [y1 - ch, y1, y2, y2 + ch]
+                    m = 1                                # margin to skip the grid lines themselves
+
+                    board = []
+                    for r in range(3):
+                        for c in range(3):
+                            xa, xb = int(xe[c]) + m, int(xe[c + 1]) - m
+                            ya, yb = int(ye[r]) + m, int(ye[r + 1]) - m
+                            xa, ya = max(xa, 0), max(ya, 0)
+                            cell = lines_mask[ya:yb, xa:xb]
+                            if cell.size == 0:
+                                board.append('.'); continue
+                            i = r * 3 + c
+                            history[i].append(classify_cell(cell))
+                            label = Counter(history[i]).most_common(1)[0][0]   # majority vote
+                            board.append(label)
+                            cv2.rectangle(warped, (xa, ya), (xb, yb), (255, 0, 0), 1)
+                            if label != '.':
+                                cv2.putText(warped, label, (xa + 5, ya + 35),
+                                            cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 0, 255), 3)
+                    # print(''.join(board[0:3]), ''.join(board[3:6]), ''.join(board[6:9]))
+                cv2.imshow("Warped", warped)
+                cv2.imshow("Gray Warped", gray_warped)
+                cv2.imshow("Lines mask", lines_mask)
+                # cv2.imshow("Circles", warped)
+
+    cv2.imshow("Mask", mask)
+    cv2.imshow("Hull mask", hull_mask)
+    cv2.imshow("Detected", display)
 
     if cv2.waitKey(5) == 27:  # Quit with escape key
         break
