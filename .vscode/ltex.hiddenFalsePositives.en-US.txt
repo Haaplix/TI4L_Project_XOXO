@@ -1,0 +1,1 @@
+{"rule":"MORFOLOGIK_RULE_EN_US","sentence":"^\\QI am no chess player, but I am a Tick Tac Toe Player !\\E$"}

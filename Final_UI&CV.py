@@ -16,13 +16,13 @@ SCALE = 2
 OUT_W, OUT_H = PAPER_W_MM * SCALE, PAPER_H_MM * SCALE
 MIN_AREA_FRACTION = 0.05
 JITTER_PX = 5
-LOCK_FRAMES = 20          # stable frames needed before the sheet is locked
-CAMERA_INDEX = 0
+LOCK_FRAMES = 20          # stable frames AND grid samples needed before locking
+CAMERA_INDEX = 2
 # ---------------------------------------------------------------------------
 
 
 # =========================================================================
-#  Detection (your code, wrapped in a class so it can run inside a thread)
+#  Detection
 # =========================================================================
 def order_points(pts):
     c = pts.mean(axis=0)
@@ -32,33 +32,48 @@ def order_points(pts):
     return np.roll(pts, -start, axis=0).astype(np.float32)
 
 
-def split_clusters(vals, gap=40):
-    vals = sorted(vals)
-    groups, cur = [], [vals[0]]
-    for v in vals[1:]:
-        if v - cur[-1] > gap:
+def split_clusters(items, gap=40):
+    """items: list of (position, weight). Returns [(median_pos, total_weight)]."""
+    items = sorted(items)
+    groups, cur = [], [items[0]]
+    for it in items[1:]:
+        if it[0] - cur[-1][0] > gap:
             groups.append(cur)
-            cur = [v]
+            cur = [it]
         else:
-            cur.append(v)
+            cur.append(it)
     groups.append(cur)
-    return [float(np.median(g)) for g in groups]
+    return [(float(np.median([p for p, _ in g])), sum(w for _, w in g))
+            for g in groups]
 
 
-def find_grid(lines):
+def find_grid(lines, margin=0.08):
     xs, ys = [], []
     for x1, y1, x2, y2 in lines.reshape(-1, 4):
+        length = np.hypot(x2 - x1, y2 - y1)
         ang = abs(np.degrees(np.arctan2(y2 - y1, x2 - x1)))
-        if 75 < ang < 105:
-            xs.append((x1 + x2) / 2)
-        elif ang < 15 or ang > 165:
-            ys.append((y1 + y2) / 2)
+        mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+        if 75 < ang < 105 and margin * OUT_W < mx < (1 - margin) * OUT_W:
+            xs.append((mx, length))
+        elif (ang < 15 or ang > 165) and margin * OUT_H < my < (1 - margin) * OUT_H:
+            ys.append((my, length))
     if not xs or not ys:
         return None
-    cx, cy = split_clusters(xs), split_clusters(ys)
-    if len(cx) != 2 or len(cy) != 2:
+
+    def top2(cl):
+        if len(cl) < 2:
+            return None
+        # strongest 2 clusters by total line length, then sorted by position
+        best = sorted(sorted(cl, key=lambda c: -c[1])[:2])
+        return best[0][0], best[1][0]
+
+    cx, cy = top2(split_clusters(xs)), top2(split_clusters(ys))
+    if cx is None or cy is None:
         return None
-    return cx + cy
+    # sanity: cells should be a reasonable size
+    if cx[1] - cx[0] < 0.1 * OUT_W or cy[1] - cy[0] < 0.1 * OUT_H:
+        return None
+    return [cx[0], cx[1], cy[0], cy[1]]
 
 
 def classify_cell(cell):
@@ -87,13 +102,15 @@ class BoardDetector:
         self.prev_src = None
         self.grid = None
         self.stable = 0
+        self.grid_samples = 0
         self.locked = False
 
     @property
     def lock_progress(self):
         if self.locked:
             return 100
-        return int(100 * min(self.stable, LOCK_FRAMES) / LOCK_FRAMES)
+        p = min(self.stable, self.grid_samples, LOCK_FRAMES)
+        return int(100 * p / LOCK_FRAMES)
 
     def _find_sheet(self, frame):
         """Return the 4 ordered corners of the sheet, or None."""
@@ -128,15 +145,28 @@ class BoardDetector:
         else:
             new_src = self._find_sheet(frame)
             if new_src is None:
-                self.stable = 0
-                return display, None, None
-            if self.prev_src is None or \
-                    np.max(np.linalg.norm(new_src - self.prev_src, axis=1)) > JITTER_PX:
-                self.prev_src = new_src
-                self.stable = 0
+                self.stable = max(0, self.stable - 2)      # decay, don't wipe
+                if self.prev_src is None:
+                    return display, None, None
+                src = self.prev_src
             else:
-                self.stable += 1
-            src = self.prev_src
+                if self.prev_src is None:
+                    self.prev_src = new_src
+                    self.stable = 0
+                else:
+                    d = np.max(np.linalg.norm(new_src - self.prev_src, axis=1))
+                    if d > 3 * JITTER_PX:                  # real movement: start over
+                        self.prev_src = new_src
+                        self.stable = 0
+                        self.grid = None
+                        self.grid_samples = 0
+                    else:                                  # small jitter: average it out
+                        self.prev_src = (0.8 * self.prev_src + 0.2 * new_src).astype(np.float32)
+                        if d <= JITTER_PX:
+                            self.stable += 1
+                        else:
+                            self.stable = max(0, self.stable - 1)
+                src = self.prev_src
 
         colour = (0, 255, 0) if self.locked else (0, 165, 255)   # green = locked
         cv2.polylines(display, [src.astype(np.int32)], True, colour, 2)
@@ -145,7 +175,7 @@ class BoardDetector:
             cv2.putText(display, str(i), (int(p[0]) + 8, int(p[1]) + 8),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
-       
+        # ---- 2. rectify the sheet ------------------------------------------
         M = cv2.getPerspectiveTransform(src, self.dst)
         warped = cv2.warpPerspective(frame, M, (OUT_W, OUT_H))
         gray_warped = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
@@ -155,7 +185,7 @@ class BoardDetector:
         lines_mask = cv2.morphologyEx(lines_mask, cv2.MORPH_OPEN,
                                       np.ones((3, 3), np.uint8))
 
-        
+        # ---- 3. grid: smooth over many frames, lock when both are stable ---
         if not self.locked:
             lines = cv2.HoughLinesP(lines_mask, 1, np.pi / 180, 100,
                                     minLineLength=100, maxLineGap=10)
@@ -164,13 +194,14 @@ class BoardDetector:
                 if g is not None:
                     g = np.array(g, dtype=np.float32)
                     self.grid = g if self.grid is None else 0.8 * self.grid + 0.2 * g
-            if self.grid is not None and self.stable >= LOCK_FRAMES:
+                    self.grid_samples += 1
+            if self.stable >= LOCK_FRAMES and self.grid_samples >= LOCK_FRAMES:
                 self.locked = True
 
         if self.grid is None:
             return display, warped, None
 
-        
+        # ---- 4. classify the 9 cells ---------------------------------------
         x1, x2, y1, y2 = self.grid
         cw, ch = x2 - x1, y2 - y1
         xe = [x1 - cw, x1, x2, x2 + cw]
@@ -213,11 +244,11 @@ def bgr_to_qimage(img):
 
 
 class CameraWorker(QThread):
-    frame_ready = pyqtSignal(QImage) # type: ignore
-    warped_ready = pyqtSignal(QImage) # type: ignore
-    board_ready = pyqtSignal(list) # type: ignore
-    lock_progress = pyqtSignal(int) # type: ignore
-    error = pyqtSignal(str) # type: ignore
+    frame_ready = pyqtSignal(QImage)  # type: ignore
+    warped_ready = pyqtSignal(QImage)  # type: ignore
+    board_ready = pyqtSignal(list)  # type: ignore
+    lock_progress = pyqtSignal(int)  # type: ignore
+    error = pyqtSignal(str)  # type: ignore
 
     def __init__(self):
         super().__init__()
@@ -271,7 +302,6 @@ def analyse(board):
     flat = [v for row in board for v in row]
     nx, no = flat.count('X'), flat.count('O')
 
-    
     for a, b, c in LINES:
         if flat[a] != '.' and flat[a] == flat[b] == flat[c]:
             return f"{flat[a]} wins!", flat[a], (a, b, c)
@@ -395,7 +425,7 @@ class MainWindow(QMainWindow):
         self.calib_label = QLabel("Calibrating... 0%")
         self.recal_btn = QPushButton("Recalibrate (R)")
         self.recal_btn.clicked.connect(self.recalibrate)
-        QShortcut(QKeySequence("R"), self, activated=self.recalibrate) # type: ignore
+        QShortcut(QKeySequence("R"), self, activated=self.recalibrate)  # type: ignore
 
         cam_header = QHBoxLayout()
         cam_header.addWidget(self._title("Camera"))
