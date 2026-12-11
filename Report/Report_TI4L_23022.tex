@@ -1,0 +1,345 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, fit, backgrounds}
+
+% Language setting
+% Replace `english' with e.g. `spanish' to change the document language
+\usepackage[english]{babel}
+
+% Set page size and margins
+% Replace `letterpaper' with `' for UK/EU standard size
+\usepackage[a4paper,top=2cm,bottom=2cm,left=3cm,right=3cm,marginparwidth=1.75cm]{geometry}
+
+% Useful packages
+
+\usepackage{amsmath}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{pdfpages}
+\usepackage[colorlinks=true, allcolors=black]{hyperref}
+
+\usepackage[export]{adjustbox}
+\usepackage{float}
+\usepackage[T1]{fontenc}
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+    \centering
+    \vspace*{1cm} % Adds vertical space before the title
+    \Huge \textbf{TI4L Images processing lab: }\\
+    \Huge \textbf{Tick-Tac-Toe}
+    \\[4cm] % Title
+    \includegraphics[width=0.5\linewidth]{logo_ecam.jpg} \\[4cm] % Image (adjust width as needed)
+    \LARGE Adam Ali Hussain 23022\\
+    \large
+    \vspace{4cm}
+    GitHub: \url{https://github.com/Haaplix/TI4L_Project_XOXO.git}\\
+    Video: \url{https://youtu.be/vPDKAa6AhuI}
+    \vfill
+    \small \today % Date
+\end{titlepage}
+\hypersetup{pageanchor=true}
+\large\tableofcontents
+\normalsize
+
+\newpage
+
+
+\section{Introduction}
+Have you ever seen a chess tournament ? They always have the physical chess board and also a program on the side with the current state of the chess board, the moves made and the next best move to make. I am no chess player, but I am a Tick-Tac-Toe player !\\
+
+Therefore, I decided to make a program that detects a piece of paper with a Tick-Tac-Toe board drawn on it, detects the board, determines its current state, and shows it on the screen.\\
+
+In this report, we will only discuss the computer vision part of the project, which is the detection of the sheet, the board and the symbols. The game UI is not discussed in this report because it is not related to computer vision and was thus made with Claude (sonnet 5.5).
+
+\subsection{Objectives}
+The main objectives of this project are:
+\begin{itemize}
+    \item Detect a piece of paper and change the perspective to get a top-down view of the paper.
+    \item Detect the Tick-Tac-Toe board on the paper.
+    \item Detect the current state of the Tick-Tac-Toe board.
+    \item Show the current state of the Tick-Tac-Toe board on the screen.
+\end{itemize}
+
+
+\section{Key Challenges}\label{Key Challenges}
+
+The main challenges faced during this project include:
+\begin{enumerate}
+    \item \textit{\textbf{Sheet of paper detection:}} Detecting the piece of paper in any orientation, from any camera angle and under any lighting condition.
+    \item \textit{\textbf{Board identification:}} Correctly identifying the Tick-Tac-Toe board within the detected paper.
+    \item \textit{\textbf{Symbol recognition:}} Distinguishing between the different symbols (X and O) on the board.
+    \item \textit{\textbf{Invariance to pen strokes and handwriting:}} Each person can have a different pen, with a different color and thickness, as well as a different handwriting style. The program should be able to recognize the symbols regardless of these variations.
+    \item \textit{\textbf{Hand rejection:}} Ensuring that the program can still work even if a hand comes in front of the sheet of paper.
+
+\end{enumerate}
+
+The first challenge, the \textit{sheet detection}, was already tackled during images processing 1 lab 2 but it was done for images and not with the live camera feed. For that reason, I had to adapt the code to work with the live camera feed. I worked with \textit{\textbf{Kalaï Tariq 23047}} on the \textit{sheet detection}, so our code for it may be quite similar.
+
+\newpage
+
+\section{Strategy}
+
+We can divide the code into 2 main sections: the first one being the \textit{\textbf{sheet, board and symbol detection}} and the second one being the \textit{\textbf{game UI}}. In this segment, I will explain the \textit{\textbf{sheet, board and symbol detection}}. This section can be divided into 3 main sub-sections: the first sub-section is the \textit{\textbf{sheet detection}}, the second is the \textit{\textbf{board detection}} and the final one is the \textit{\textbf{symbol detection}}. In turn, each of these sub-sections can be divided into sub-sub-sections, as shown in Figure~\ref{fig:detection-pipeline}.
+
+\begin{figure}[!h]
+    \centering
+    \begin{tikzpicture}[
+            font=\footnotesize,
+            block/.style={draw=black!60, fill=white, rounded corners=3pt, align=center,
+                    text width=1.8cm, minimum height=0.9cm, inner sep=2pt,
+                    line width=0.6pt},
+            ui/.style={block, fill=black!75, draw=black!75, text=white,
+                    font=\footnotesize\bfseries},
+            arr/.style={-{Stealth[length=2mm]}, line width=0.6pt, black!70},
+            lbl/.style={font=\scriptsize\itshape, text=black!60},
+            group/.style={rounded corners=5pt, inner sep=5pt, line width=0.6pt},
+            title/.style={anchor=south west, font=\footnotesize\bfseries, inner sep=2pt},
+        ]
+
+        % --- Sheet detection ---
+        \node[block] (cam)  at (0,0)     {Camera\\feed};
+        \node[block] (blur) at (2.5,0)   {Grayscale\\+ blur};
+        \node[block] (thr)  at (5,0)     {Threshold +\\find corners};
+        \node[block] (hull) at (7.5,0)   {Hull\\mask};
+        \node[block] (fc)   at (10,0)    {Final\\corners};
+        \node[block] (warp) at (10,-1.5) {Warp\\perspective};
+
+        % --- Board detection ---
+        \node[block] (adapt) at (0,-4)   {Grayscale +\\adaptive\\threshold};
+        \node[block] (hough) at (2.5,-4) {HoughLinesP};
+        \node[block] (grid)  at (5,-4)   {Find\\grid};
+
+        % --- Symbol detection + UI ---
+        \node[block] (circ) at (7.5,-4)  {HoughCircles};
+        \node[ui]    (ui)   at (10,-4)   {Game UI};
+
+        % --- Arrows ---
+        \draw[arr] (cam)  -- (blur);
+        \draw[arr] (blur) -- (thr);
+        \draw[arr] (thr)  -- (hull);
+        \draw[arr] (hull) -- (fc);
+        \draw[arr] (fc)   -- node[lbl, right] {corners} (warp);
+        \draw[arr] (cam.south) |- node[lbl, pos=0.75, above] {original frame} (warp.west);
+
+        \draw[arr] (warp.south) |- (-1.5,-2.5) |- (adapt.west);
+        \draw[arr] (adapt) -- (hough);
+        \draw[arr] (hough) -- (grid);
+        \draw[arr] (grid)  -- (circ);
+        \draw[arr] (circ)  -- (ui);
+
+        % --- Section boxes ---
+        \begin{scope}[on background layer]
+            \node[group, draw=blue!50, fill=blue!5, fit=(cam)(fc)(warp),
+                label={[title, text=blue!60!black]north west:Sheet detection}] {};
+            \node[group, draw=orange!60, fill=orange!6, fit=(adapt)(grid),
+                label={[title, text=orange!70!black]north west:Board detection}] {};
+            \node[group, draw=green!50!black, fill=green!6, fit=(circ),
+                label={[title, text=green!40!black]north west:Symbol detection}] {};
+        \end{scope}
+    \end{tikzpicture}
+    \caption{Sheet, board and symbol detection pipeline}
+    \label{fig:detection-pipeline}
+\end{figure}
+
+\subsection{Sheet detection}
+As mentioned in Section \ref{Key Challenges}, the sheet detection was already tackled during lab 2 of images processing 1. I just had to adapt part of the code to work with the live camera feed. The logic behind the sheet detection stayed the same.\\
+
+The first step is to convert the image to grayscale and apply a Gaussian blur to reduce noise. Then, we apply a threshold to have a binary image. After that, we use the \textbf{cv2.findContours} function to find the contours in the binary image. Theoretically, we should find the contour of the sheet but, in practice, we found multiple contours, so we decided to use the \textbf{cv2.convexHull} function to find the convex hull of the contours. The convex hull is the smallest convex shape that can contain all the contours. After that we filled the convex hull with \textbf{cv2.ApproxPolyDP} so we can have a visual output of the convex hull and also to find the corners of the convex hull. The convex hull has to be at least 5\% of the total area of the image to be considered a valid sheet.\\
+
+After finding the corners of the convex hull and arranging them in the correct order, we can duplicate the current frame and draw the sheet's sides on it so we can have a visual output of the detected sheet. We then take the original frame and use the \textbf{cv2.getPerspectiveTransform} function to get the transformation matrix and then use the \textbf{cv2.warpPerspective} function to warp the frame to have a top-down view of the sheet.\\
+
+\subsection{Board detection}
+
+For the board detection, it's pretty straightforward. We take the warped frame and convert it to grayscale and apply an adaptive threshold to have a binary image. We then use the \textbf{cv2.HoughLinesP} function to find the line that are only vertical or horizontal (there is a 15° tolerance so vertical lines can be between 75° and 105° and horizontal lines can be between 15° and 165°). Subsequently, we group each line that are 40px apart. With these lines, we take their median to find the grid lines and thus the cells of the board.\\
+
+
+\newpage
+
+\subsection{Symbol detection}
+
+The symbol detection is even easier than the board detection. We take each cell and check if there is a circle using \textbf{cv2.HoughCircles}. If there is a circle then the cell is assigned a \textit{\textbf{O}} and if nothing is detected, the cell is assigned an \textit{\textbf{X}}. Of course, before doing that we check if there's a pen stroke in the cell by using \textbf{cv2.countNonZero}.
+
+\section{Results} \label{Results}
+The program was tested with different tables, camera angles, sheet positions, lighting conditions, pen colors, thicknesses and handwriting styles. Most of the different variables (i.e: different pen colors, thicknesses and handwriting styles) did not affect the program's performance. The program was able to detect the sheet, the board and the symbols correctly in most cases. However, there are 2 major issues that affect the program's performance. The first one is the table's color. If the table is too light, the program mistakes part of the table for the sheet and therefore returns the wrong corners, whereas on darker tables it works perfectly. The second issue is the hand rejection. As is, the program does not cope well when a hand comes in front of the sheet. The edge detection completely fails because, usually, the hand covers one of the corners and/or one of the sides of the sheet.\\
+
+\begin{figure}[htbp]
+    \centering
+    \begin{subfigure}[b]{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{fh.png}
+        \caption{Horizontal sheet}
+        \label{fig:fh}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{fv.png}
+        \caption{Vertical sheet}
+        \label{fig:fv}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[b]{0.32\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{fo.png}
+        \caption{oblique sheet}
+        \label{fig:fo}
+    \end{subfigure}
+    \caption{Sheet detection with different orientations}
+    \label{fig:three-images}
+\end{figure}
+
+One of the solutions found was to use MediaPipe's hand detection to detect the hand but, it was decided to not use it because it was uncertain whether it would work well with all the possible hand positions while holding a pen.\\
+
+\begin{figure}[!h]
+    \centering
+    \includegraphics[width=0.5\textwidth]{hand.png}
+    \caption{Sheet detection with a hand in front of the sheet}
+    \label{fig:hand-detection}
+\end{figure}
+
+The final solution was to lock the corners of the sheet once they are detected: if they do not move for 20 frames, then we can assume that the sheet is not moving therefore we can stop updating them. This solution has its own sets of issues, mainly that if the sheet is moved even slightly, the symbol detection has a high chance of failing because the cells are not in the right position. However, this solution was the best one considering our time constraints.
+
+
+\begin{figure}[!h]
+    \centering
+    \includegraphics[width=0.8\textwidth]{Final.png}
+    \caption{Final results with the UI}
+    \label{fig:locked-corners}
+\end{figure}
+
+\section{Improvement}
+
+Most of the improvements where already mentioned in Section \ref{Results}. They can be summarized into these 3 points:
+
+\begin{enumerate}
+    \item \textit{\textbf{Hand rejection}}
+    \item \textit{\textbf{Sheet detection on light tables and moving sheets}}
+    \item \textit{\textbf{Better symbol detection}}
+    \item \textit{\textbf{Additional features like 1 vs Bot or next best move}}
+\end{enumerate}
+
+The hand rejection, as stated earlier, can probably be solved by using MediaPipe's hand detection, but more testing is needed to validate this solution. If it is a viable solution, then it should also resolve the issue of moving sheets because, we could theoretically remove the corners lock on the sheet detection. For the sheet detection on light tables, we could use a different approach to detect the sheet, such as using a different color space, using a different thresholding method or by "simply" using multiple thresholds and combining them. For the symbol detection, we could develop a more robust way to detect the symbols because the current method gives false negatives and false positives.\\
+
+Finally, we could add additional quality of life features like a 1 vs Bot mode or a next best move feature. The 1 vs Bot mode would allow the user to play against the computer to train, test, and improve their skills, while the next best move feature would suggest the best move for the player to make based on the current state of the board just like in chess !
+\section{Conclusion}
+
+This project was a great learning opportunity for learning how to use OpenCV and how to process images in real-time. The project is a semi-sucess because it works well in most cases but there are still some issues that need to be resolved. However, considering my experience with OpenCV and image processing, I am satisfied with the results, I had fun, and I am confident that I can use the knowledge gained from this project in future endeavors.
+\newpage
+\appendix
+
+\section{Use of AI}
+\subsection{Tools used}
+
+
+\begin{itemize}
+    \item Claude (sonnet 5.5): Used to help the code by explaining error and suggesting solutions. Making the UI for the program. Also used to correct the grammar and spelling mistakes in the report.
+    \item GitHub Copilot: Used to help with the code with the auto-completion.
+
+\end{itemize}
+
+It is important to note that every code written by AI was reviewed and tested by me to ensure that it works as intended. I also made sure to understand the code and how it works before using it in the project.\\
+
+\subsection{Chat Logs}
+
+\textbf{Prompt 1.} \textit{``correct this [\texttt{section\{Introduction\} Have you ever seen a chess tournament ?} \ldots] just tell me the gammar mistakes''} \\
+\textbf{Result:} a list of grammar and spelling mistakes in the Introduction, Objectives and Key Challenges sections (spaces before ``?'' and ``!'', ``Tick Tac Toe'' instead of ``Tic-Tac-Toe'', ``Therefor'', singular ``objective'', unsuitable prepositions), plus the missing backslash in \texttt{\textbackslash section}. \\
+
+\textbf{Prompt 2.} \textit{``[\texttt{As mentioned in section \textbackslash ref\{Key Challenges\}, the sheet detection was already tackled} \ldots]''} \\
+\textbf{Result:} a list of grammar mistakes in the sheet detection section (course name, ``to have'' instead of ``to obtain'', mixing ``we'' and ``I'', tense switching, missing commas), plus notes that \texttt{cv2.approxPolyDP} approximates rather than fills a shape and that LaTeX labels should not contain spaces. \\
+
+\textbf{Prompt 3.} \textit{``[\texttt{For the board detection, it's pretty straight froward.} \ldots] is the end correct to this [\texttt{def split\_clusters(vals, gap=40):} \ldots]''} (sent with the board detection code) \\
+\textbf{Result:} a list of grammar mistakes, a comparison of the text with the code (missing morphological opening and clustering step, lines are near-vertical/near-horizontal rather than strictly so, cells come from the line coordinates rather than computed intersections), a corrected paragraph matching the code, and a correction of an inaccurate comment in the code. \\
+
+\textbf{Prompt 4.} \textit{``[\texttt{I worked with \textbackslash textit\{\textbackslash textbf\{Ka\}\} for the \textbackslash textit\{sheet detection\}} \ldots]''} \\
+\textbf{Result:} two corrections (``on'' instead of ``for'', ``pretty'' too informal) and a more formal version of the sentence. \\
+
+\textbf{Prompt 5.} \textit{``[\texttt{The program was tested with different tables, camera angles, sheet positions} \ldots]''} \\
+\textbf{Result:} a list of grammar and wording mistakes in the results section (incomplete sentence, ``IE'', ``uncertain'', ``and/or'', run-on sentences, a mixed idiom, ``MediaPipe'' spelling) with suggested rewrites. \\
+
+\textbf{Prompt 6.} \textit{``make a figure with 3 images next to each other''} \\
+\textbf{Result:} a LaTeX figure template with three subfigures using the \texttt{subcaption} package. \\
+
+\textbf{Prompt 7.} \textit{``how to make a appendix''} \\
+\textbf{Result:} an explanation of the \texttt{\textbackslash appendix} command and the \texttt{appendix} package, with an example of including source code using \texttt{listings}. \\
+
+\textbf{Prompt 8.} \textit{``where can I put the links to my github in my reports ?''} \\
+\textbf{Result:} suggested locations for the link (title page, footnote, appendix, references) and how to make it clickable with \texttt{hyperref}. \\
+
+\textbf{Prompt 9.} \textit{``Turn this chat into a latex form so I can use it in my report''} \\
+\textbf{Result:} a complete \texttt{.tex} file combining all the corrected sections, with the figure, appendix and GitHub link as placeholders. \\
+
+\textbf{Prompt 10.} \textit{``no like my prompts and your reponse you can sumerize the latex code by using the start and then ...''} (sent with an example in Typst) \\
+\textbf{Result:} this summary of the prompts and results in LaTeX.
+\vspace{3cm}
+
+\textbf{Prompt 1.} \textit{``Here's my final code that takes a the camera and finds and detects the state of a tick tack toe. I want to make a UI using PYQT6 that takes the board and draws it live''} (sent with the detection code) \\
+\textbf{Result:} a PyQt6 application (\texttt{tictactoe\_ui.py}) built on the existing detection code. The detection was wrapped in a \texttt{BoardDetector} class, the camera runs in a \texttt{QThread} worker that sends frames and the board to the interface through signals, and a custom \texttt{QPainter} widget draws the grid with the X's and O's. A status line shows whose turn it is, the winner or a draw, and the winning line is highlighted. \\
+
+\textbf{Prompt 2.} \textit{``Okay so when a hand goes in front of the paper to write a x or o the program goes a bit nuts \ldots\ I found MediaPipe \ldots\ what do you think ?''} \\
+\textbf{Result:} an analysis of the problem: the hand merges with the sheet in the Otsu mask, which shifts the contour, the corners and the warp, and its shadow is read as ink in the cells. MediaPipe could detect the hand, but it is a heavy dependency, can miss a hand holding a pen, and does not fix the corner problem. The suggested first steps were to lock the sheet after detection and to skip the cell update while the image is moving (frame difference with \texttt{cv2.absdiff}). \\
+
+\textbf{Prompt 3.} \textit{``Okay so I want to lock the sheet after it's detection so that if a hand goes in front the paper I can still see something. I was think of doing something like this \texttt{if contours - old\_contours < 1: contours = old\_contours}''} \\
+\textbf{Result:} an explanation that contours cannot be subtracted and that comparing contours is fragile, since a hand merged with the paper can keep a similar area. The code was updated with a real lock: the corners must stay within a small tolerance for 20 consecutive frames, then the corners and the grid are frozen and the threshold, contour and line detection are no longer run. The interface shows the calibration progress and a \textit{Recalibrate} button (key \texttt{R}) to unlock the sheet. \\
+
+\textbf{Prompt 4.} \textit{``resume this ai chat using latex so can I use it in my report like this : \ldots''} (sent with an example) \\
+\textbf{Result:} this summary of the prompts and results in LaTeX.
+
+\vspace{3cm}
+
+\textbf{Prompt 1.} \textit{``[\texttt{import cv2 \ldots}] Here's my code to find a xoxo but my problem is that the warped image is to warped''} (sent with the sheet and board detection code) \\
+\textbf{Result:} a list of likely causes and fixes: unreliable corner ordering when the sheet is rotated (replaced by sorting the corners by angle around the centroid), the output size being derived from a distorted quadrilateral, the \texttt{cv2.minAreaRect} fallback ignoring perspective, the fragile fixed threshold (Otsu and morphological closing suggested), and possible lens distortion. A debug tip was added to draw numbered corners on the frame. \\
+
+\textbf{Prompt 2.} \textit{``[screenshot of the \texttt{Warped} and \texttt{Detected} windows] when I say too wraped its the window is too small''} \\
+\textbf{Result:} an explanation that the warp itself was correct and that the small window came from the output size being computed from the foreshortened quadrilateral. Two options were given: a fixed output size based on the real paper ratio (A4, $297 \times 210$~mm scaled by a factor of 3), or simply enlarging the window with \texttt{cv2.resize} or \texttt{cv2.namedWindow}. \\
+
+\textbf{Prompt 3.} \textit{``give me the whole code for option one''} \\
+\textbf{Result:} a complete script, \texttt{board\_detect.py}, using a fixed $891 \times 630$ pixel output, the angle-based corner ordering, numbered corners drawn on the detected image, and frames without a clean four-corner shape being skipped. \\
+
+\textbf{Prompt 4.} \textit{``Okay so it works but its the detected changes slightly and so there's a sort of ritter I'm thinking to check the new corners with the old corners and if there's small difference keep the old one''} \\
+\textbf{Result:} the script updated with a jitter filter: the new corners replace the stored ones only if at least one corner moves by more than a threshold (\texttt{JITTER\_PX}, 5 pixels by default). Advice on tuning the threshold was given, along with an alternative based on blending the old and new corners to follow movement more smoothly. \\
+
+\textbf{Prompt 5.} \textit{``resume this ai chat using latex so can I use it in my report like this : [\ldots]''} (sent with an example of the expected format) \\
+\textbf{Result:} this summary of the prompts and results in LaTeX.
+
+\vspace{3cm}
+
+\textbf{Prompt 6.} \textit{``C:\textbackslash Python314\textbackslash python.exe: can't open file \ldots\ [Errno 22] Invalid argument''} (sent with the board detection script) \\
+\textbf{Result:} a diagnosis that the error did not come from the code: the editor's run command prepended the project folder to an already absolute path and left literal quote characters inside it. The fix was to run the script from a terminal with \texttt{cd} followed by \texttt{python}. A real bug in the code was also found: in \texttt{order\_points}, the \texttt{x+y} and \texttt{y-x} tests were swapped, which mirrored the warped image. \\
+
+\textbf{Prompt 7.} \textit{``here's the full path''} (a path containing a space in \texttt{Adam Ali}) \\
+\textbf{Result:} the space in the path combined with the editor's quoting was identified as the cause. Two fixes were given: running from a terminal inside the project folder, and correcting the \texttt{code-runner.executorMap} setting so the path is not quoted twice. \\
+
+\textbf{Prompt 8.} \textit{``[VS Code settings.json]''} \\
+\textbf{Result:} a missing comma in the JSON was found, which meant the setting was never applied. A corrected file was given, using \texttt{\$fileName} with \texttt{code-runner.fileDirectoryAsCwd} so that no path with spaces is passed to Python. \\
+
+\textbf{Prompt 9.} \textit{``it still doesn't work''} \\
+\textbf{Result:} the error was traced to the Python extension's Run button rather than Code Runner. Four alternatives were listed: typing the command in the VS Code terminal, running with the debugger (Ctrl+F5), switching the default terminal from PowerShell to Command Prompt, and moving the project to a folder without spaces. \\
+
+\textbf{Prompt 10.} \textit{``it doesn't launch anything now''} (screenshot of three successful terminal commands) \\
+\textbf{Result:} the path problem was confirmed fixed. The silent exit came from \texttt{cam.read()} failing and the loop breaking without a message. A diagnostic camera setup was provided: the DirectShow backend (\texttt{cv2.CAP\_DSHOW}), several camera indexes tried in turn, the MJPG codec for high resolutions, and printed messages explaining why the script stops. \\
+
+\textbf{Prompt 11.} \textit{``This is my code that works''} (script using camera index 0 at $960 \times 540$) \\
+\textbf{Result:} a review of the working script: outdated comments in the settings block, an error message when no frame is read, faster startup with \texttt{CAP\_DSHOW}, Otsu thresholding as a replacement for the fixed paper threshold, handling of stale windows when the sheet leaves the frame, and the need to merge overlapping Hough segments before detecting the grid. \\
+
+\textbf{Prompt 12.} \textit{``I have this code it detects the lines and circles even tho it's not stable \ldots\ my main problem is that I don't know how to detect the x''} (screenshot of the \texttt{Warped} window) \\
+\textbf{Result:} a change of approach: instead of detecting each symbol with its own Hough transform, the board is cut into nine cells and each cell is classified as empty, \texttt{X} or \texttt{O}. The implementation used an adaptive threshold for the ink mask, \texttt{find\_grid} to locate the two vertical and two horizontal lines, exponential smoothing of the grid position, and a majority vote over the last 15 frames per cell. The classifier distinguished the symbols by the centre of the ink's bounding box, which is filled for an \texttt{X} and empty for an \texttt{O}. \\
+
+\textbf{Prompt 13.} \textit{``TypeError: can't multiply sequence by non-int of type 'float'''} \\
+\textbf{Result:} the cause was that the new measurement \texttt{g} and the smoothed state \texttt{grid} had been swapped in the update line. The corrected line was \texttt{grid = np.array(g) if grid is None else 0.8 * grid + 0.2 * np.array(g)}. \\
+
+\textbf{Prompt 14.} \textit{``[code with \texttt{grid = find\_grid(lines)}]''} \\
+\textbf{Result:} the raw result of \texttt{find\_grid} was overwriting the smoothed state and turning it into a plain list. The fix keeps two variables: \texttt{g} for the measurement of the current frame and \texttt{grid} for the smoothed state kept between frames. \\
+
+\textbf{Prompt 15.} \textit{``what does split clusters do ?''} \\
+\textbf{Result:} an explanation that \texttt{split\_clusters} sorts the positions of the detected segments, starts a new group whenever the jump between neighbours exceeds \texttt{gap}, and returns the median of each group. This reduces the many overlapping Hough segments of one physical line to a single position. A numerical example and advice on tuning \texttt{gap} were included. \\
+
+\textbf{Prompt 16.} \textit{``what is cell ? Coordinates ?''} \\
+\textbf{Result:} a cell was defined as one of the nine squares of the board, cropped from the ink image in warped-image pixel coordinates. The four grid lines give the central cell, which is extended by one cell size in each direction to obtain the four column edges and four row edges. A diagram, the crop formula with the NumPy \texttt{[y, x]} indexing order, and the role of the margin \texttt{m} were given. \\
+
+\textbf{Prompt 17.} \textit{``[\texttt{classify\_cell} using \texttt{cv2.HoughCircles}]  I'm trying to do this''} \\
+\textbf{Result:} the proposed version was found to label every empty cell as \texttt{X}. A corrected function was given: an empty-cell test first, a Gaussian blur before the Hough transform, radius limits relative to the cell size, \texttt{minDist} set so that at most one circle is found per cell, and \texttt{param2} as the sensitivity to tune. A warning was added that cells cropped too tightly cut through the \texttt{O}, and a fallback was suggested that combines the circle test with the empty-centre test. \\
+
+\end{document}
